@@ -21,8 +21,11 @@ app.use("/api/invite-links", require("./routes/groupInviteLinkRoutes"));
 app.use((req, res) => res.status(404).json({ message: "Route not found" }));
 
 initSocket(server);
-
+console.log("Initializing server...");
 const PORT = process.env.PORT || 5001;
 connectDB().then(() => {
   server.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+}).catch((err) => {
+  console.error("Failed to connect to the database:", err);
+  process.exit(1);
 });
