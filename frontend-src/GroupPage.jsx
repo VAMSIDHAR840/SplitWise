@@ -9,6 +9,7 @@ import {
   inviteToGroup,
   addExpense,
   updateExpense,
+  deleteExpense,
   addSettlement,
   createGroupInviteLink,
   revokeGroupInviteLink,
@@ -36,6 +37,7 @@ export default function GroupPage({
   const [editPaidBy, setEditPaidBy] = useState("");
   const [editSplitAmong, setEditSplitAmong] = useState([]);
   const [editBusy, setEditBusy] = useState(false);
+  const [deleteBusyExpenseId, setDeleteBusyExpenseId] = useState("");
   const [inviteLink, setInviteLink] = useState(null);
   const [linkBusy, setLinkBusy] = useState(false);
   const [settlementTo, setSettlementTo] = useState("");
@@ -191,6 +193,23 @@ export default function GroupPage({
       setMsg(err.response?.data?.message || "Could not update expense");
     } finally {
       setEditBusy(false);
+    }
+  };
+
+  const handleDeleteExpense = async (expense) => {
+    if (!window.confirm(`Delete "${expense.description}"? This cannot be undone.`)) return;
+
+    setDeleteBusyExpenseId(expense._id);
+    setMsg("");
+    try {
+      const result = await deleteExpense(groupId, expense._id);
+      setExpenses((prev) => prev.filter((item) => item._id !== expense._id));
+      setBalances(result.balances);
+      setMsg("Expense deleted");
+    } catch (err) {
+      setMsg(err.response?.data?.message || "Could not delete expense");
+    } finally {
+      setDeleteBusyExpenseId("");
     }
   };
 
@@ -437,7 +456,7 @@ export default function GroupPage({
       </div>
       {msg && <p>{msg}</p>}
 
-      <h4>Add expense</h4>
+      <h4 className="add-expense-heading">Add expense</h4>
       <form className="expense-form" onSubmit={handleAddExpense}>
         <label>
           Description
@@ -487,8 +506,8 @@ export default function GroupPage({
         <button type="submit">Add</button>
       </form>
 
-      <h4>Expenses</h4>
-      <ul className="expense-list">
+      <h4 hidden={!expenses.length}>Expenses</h4>
+      <ul className="expense-list" hidden={!expenses.length}>
         {expenses.map((x) => {
           const canEdit =
             x.paidBy?._id === currentUser.id || group.createdBy?._id === currentUser.id;
@@ -564,18 +583,34 @@ export default function GroupPage({
                       </p>
                     </div>
                     {canEdit && (
-                      <button
-                        className="expense-edit-button"
-                        type="button"
-                        aria-label={`Edit ${x.description}`}
-                        title="Edit expense"
-                        onClick={() => startEditingExpense(x)}
-                      >
-                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
-                          <path d="M12 20h9" />
-                          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
-                        </svg>
-                      </button>
+                      <div className="expense-card-actions">
+                        <button
+                          className="expense-edit-button"
+                          type="button"
+                          aria-label={`Edit ${x.description}`}
+                          title="Edit expense"
+                          onClick={() => startEditingExpense(x)}
+                        >
+                          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                            <path d="M12 20h9" />
+                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" />
+                          </svg>
+                        </button>
+                        <button
+                          className="expense-delete-button"
+                          type="button"
+                          aria-label={`Delete ${x.description}`}
+                          title="Delete expense"
+                          disabled={Boolean(deleteBusyExpenseId)}
+                          onClick={() => handleDeleteExpense(x)}
+                        >
+                          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                            <path d="M4 7h16" />
+                            <path d="M10 11v6m4-6v6" />
+                            <path d="m5 7 1 14h12l1-14M9 7V4h6v3" />
+                          </svg>
+                        </button>
+                      </div>
                     )}
                   </div>
                   {x.splitAmong?.length > 0 && (

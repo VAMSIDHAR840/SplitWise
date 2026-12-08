@@ -12,7 +12,36 @@ import GroupPage from "./GroupPage";
 import InvitationsBell from "./InvitationsBell";
 import { disconnectSocket } from "./socket";
 
+function ThemeToggle({ theme, onToggle, className = "" }) {
+  const nextTheme = theme === "light" ? "dark" : "light";
+
+  return (
+    <button
+      className={`secondary-button theme-toggle ${className}`.trim()}
+      type="button"
+      aria-label={`Switch to ${nextTheme} mode`}
+      aria-pressed={theme === "dark"}
+      title={`Switch to ${nextTheme} mode`}
+      onClick={onToggle}
+    >
+      {theme === "light" ? (
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z" />
+        </svg>
+      ) : (
+        <svg aria-hidden="true" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" />
+        </svg>
+      )}
+    </button>
+  );
+}
+
 export default function App() {
+  const [theme, setTheme] = useState(() =>
+    localStorage.getItem("splitwise-theme") === "dark" ? "dark" : "light"
+  );
   const [inviteToken, setInviteToken] = useState(() => {
     const match = window.location.pathname.match(/^\/join\/([A-Za-z0-9_-]+)\/?$/);
     return match?.[1] || "";
@@ -30,9 +59,15 @@ export default function App() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [error, setError] = useState("");
   const activeGroup = groups.find((group) => group._id === activeGroupId);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("splitwise-theme", theme);
+  }, [theme]);
 
   const loadGroups = useCallback(async () => {
     try {
@@ -149,6 +184,11 @@ export default function App() {
       setUser(result.user);
     } catch (err) {
       setError(err.response?.data?.message || "Could not sign in");
+    } finally {
+      setName("");
+      setEmail("");
+      setPassword("");
+      setShowPassword(false);
     }
   };
 
@@ -172,6 +212,10 @@ export default function App() {
     disconnectSocket();
     setUser(null);
     setError("");
+    setName("");
+    setEmail("");
+    setPassword("");
+    setShowPassword(false);
   };
 
   if (checkingSession) {
@@ -181,6 +225,11 @@ export default function App() {
   if (!user) {
     return (
       <main className="auth-shell">
+        <ThemeToggle
+          theme={theme}
+          className="auth-theme-toggle"
+          onToggle={() => setTheme((current) => current === "light" ? "dark" : "light")}
+        />
         <section className="card auth-card">
           <p className="eyebrow">SPLITWISE</p>
           <h1>Share expenses, simply.</h1>
@@ -209,16 +258,32 @@ export default function App() {
                 required
               />
             </label>
-            <label>
-              Password
-              <input
-                type="password"
-                minLength={6}
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                required
-              />
-            </label>
+            <div className="password-field-group">
+              <label htmlFor="auth-password">Password</label>
+              <div className="password-field">
+                <input
+                  id="auth-password"
+                  type={showPassword ? "text" : "password"}
+                  minLength={6}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  required
+                />
+                <button
+                  className="password-toggle"
+                  type="button"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((visible) => !visible)}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+                    <circle cx="12" cy="12" r="3" />
+                    {showPassword && <path d="m3 3 18 18" />}
+                  </svg>
+                </button>
+              </div>
+            </div>
             {error && <p className="error" role="alert">{error}</p>}
             <button type="submit">{isRegistering ? "Create account" : "Sign in"}</button>
           </form>
@@ -227,6 +292,10 @@ export default function App() {
             type="button"
             onClick={() => {
               setIsRegistering((value) => !value);
+              setName("");
+              setEmail("");
+              setPassword("");
+              setShowPassword(false);
               setError("");
             }}
           >
@@ -240,9 +309,15 @@ export default function App() {
   return (
     <main className="shell">
       <header className="topbar">
-        <div>
-          <p className="eyebrow">SPLITWISE</p>
-          <h1>Good to see you, {user.name}</h1>
+        <div className="topbar-heading">
+          <div>
+            <p className="eyebrow">SPLITWISE</p>
+            <h1>Good to see you, {user.name}</h1>
+          </div>
+          <ThemeToggle
+            theme={theme}
+            onToggle={() => setTheme((current) => current === "light" ? "dark" : "light")}
+          />
         </div>
         <div className="topbar-actions">
           <button
