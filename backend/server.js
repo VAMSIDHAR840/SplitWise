@@ -29,3 +29,13 @@ connectDB().then(() => {
   console.error("Failed to connect to the database:", err);
   process.exit(1);
 });
+
+
+require("dotenv").config();
+
+console.log("Resend key loaded:",
+  !!process.env.RESEND_API_KEY
+);
+console.log("Resend key format:",
+  process.env.RESEND_API_KEY?.startsWith("re_")
+);
