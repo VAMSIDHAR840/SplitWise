@@ -6,7 +6,6 @@ import {
   getGroup,
   getExpenses,
   getBalances,
-  inviteToGroup,
   addExpense,
   updateExpense,
   deleteExpense,
@@ -25,7 +24,6 @@ export default function GroupPage({
   const [group, setGroup] = useState(null);
   const [expenses, setExpenses] = useState([]);
   const [balances, setBalances] = useState({ netBalances: {}, transfers: [] });
-  const [inviteEmail, setInviteEmail] = useState("");
   const [desc, setDesc] = useState("");
   const [amount, setAmount] = useState("");
   const [msg, setMsg] = useState("");
@@ -39,6 +37,7 @@ export default function GroupPage({
   const [editBusy, setEditBusy] = useState(false);
   const [deleteBusyExpenseId, setDeleteBusyExpenseId] = useState("");
   const [inviteLink, setInviteLink] = useState(null);
+  const [shareOptionsOpen, setShareOptionsOpen] = useState(false);
   const [linkBusy, setLinkBusy] = useState(false);
   const [settlementTo, setSettlementTo] = useState("");
   const [settlementAmount, setSettlementAmount] = useState("");
@@ -121,17 +120,6 @@ export default function GroupPage({
     setSettlementAmount(firstTransfer ? String(firstTransfer.amount) : "");
   }, [settleUpOpen, groupId, balances.transfers]);
 
-  const handleInvite = async (e) => {
-    e.preventDefault();
-    try {
-      await inviteToGroup(groupId, inviteEmail);
-      setMsg(`Invitation sent to ${inviteEmail}`);
-      setInviteEmail("");
-    } catch (err) {
-      setMsg(err.response?.data?.message || "Could not send invite");
-    }
-  };
-
   const handleAddExpense = async (e) => {
     e.preventDefault();
     if (splitAmong.length === 0) {
@@ -154,7 +142,7 @@ export default function GroupPage({
       setBalances(result.balances);
       setDesc("");
       setAmount("");
-      setMsg("Expense added");
+      setMsg("Expense added successfully.");
     } catch (err) {
       setMsg(err.response?.data?.message || "Could not add expense");
     }
@@ -188,7 +176,7 @@ export default function GroupPage({
       );
       setBalances(result.balances);
       setEditingExpenseId("");
-      setMsg("Expense updated");
+      setMsg("Expense updated successfully.");
     } catch (err) {
       setMsg(err.response?.data?.message || "Could not update expense");
     } finally {
@@ -221,14 +209,21 @@ export default function GroupPage({
     );
   };
 
-  const handleCreateInviteLink = async () => {
+  const handleInvite = async () => {
+    if (inviteLink) {
+      await handleShareInviteLink();
+      return;
+    }
+
     setLinkBusy(true);
     setMsg("");
     try {
-      setInviteLink(await createGroupInviteLink(groupId));
-      setMsg("Invite link created. It can be used for 7 days.");
+      const link = await createGroupInviteLink(groupId);
+      setInviteLink(link);
+      setShareOptionsOpen(true);
+      setMsg("Invite link ready. Choose how you want to share it.");
     } catch (err) {
-      setMsg(err.response?.data?.message || "Could not create invite link");
+      setMsg(err.response?.data?.message || "Could not prepare invite link");
     } finally {
       setLinkBusy(false);
     }
@@ -245,16 +240,11 @@ export default function GroupPage({
         amount: Number(settlementAmount),
       });
       setBalances(result.balances);
-      const emailStatus = result.emailNotification?.sent
-        ? `Email notification sent to ${nameOf(selectedTransfer.to)}.`
-        : `Email notification failed: ${
-            result.emailNotification?.message || "Check the backend SMTP settings."
-          }`;
       if (result.historyCleared) {
         setExpenses([]);
-        setMsg(`Group settled. Expenses and settlement history cleared. ${emailStatus}`);
+        setMsg("Group settled. Expenses and settlement history cleared.");
       } else {
-        setMsg(`Settlement recorded. ${emailStatus}`);
+        setMsg("Settlement recorded.");
       }
       onCloseSettleUp?.();
     } catch (err) {
@@ -270,6 +260,29 @@ export default function GroupPage({
       setMsg("Invite link copied");
     } catch {
       setMsg("Copy was blocked. Select the link below and copy it manually.");
+    }
+  };
+
+  const handleShareInviteLink = async () => {
+    const shareData = {
+      title: `Join ${group.name} on Splitwise`,
+      text: `You are invited to join ${group.name} on Splitwise.`,
+      url: inviteLink.inviteUrl,
+    };
+
+    if (!navigator.share) {
+      setShareOptionsOpen(true);
+      return;
+    }
+
+    try {
+      await navigator.share(shareData);
+      setMsg("Invite shared");
+      setShareOptionsOpen(false);
+    } catch (err) {
+      if (err.name === "AbortError") return;
+      setShareOptionsOpen(true);
+      setMsg("Could not open the share sheet. Choose a share option below.");
     }
   };
 
@@ -423,20 +436,9 @@ export default function GroupPage({
         ))}
       </ul>
 
-      <form onSubmit={handleInvite}>
-        <input
-          type="email"
-          placeholder="Invite by email"
-          value={inviteEmail}
-          onChange={(e) => setInviteEmail(e.target.value)}
-          required
-        />
-        <button type="submit">Invite</button>
-      </form>
-
       <div className="invite-link-controls">
-        <button type="button" disabled={linkBusy} onClick={handleCreateInviteLink}>
-          {linkBusy ? "Creating link…" : "Create group link"}
+        <button type="button" disabled={linkBusy} onClick={handleInvite}>
+          {linkBusy ? "Preparing invite…" : "Invite"}
         </button>
         {inviteLink && (
           <div className="invite-link">
@@ -446,11 +448,47 @@ export default function GroupPage({
             </p>
             <a href={inviteLink.inviteUrl}>{inviteLink.inviteUrl}</a>
             <div className="invite-link-actions">
+              <button
+                type="button"
+                aria-expanded={shareOptionsOpen}
+                aria-controls="invite-share-options"
+                onClick={handleShareInviteLink}
+              >
+                Share
+              </button>
               <button type="button" onClick={handleCopyInviteLink}>Copy link</button>
               <button className="secondary-button" type="button" onClick={handleRevokeInviteLink}>
                 Revoke
               </button>
             </div>
+            {shareOptionsOpen && (
+              <div className="invite-share-options" id="invite-share-options">
+                {typeof navigator.share === "function" && (
+                  <button type="button" onClick={handleShareInviteLink}>
+                    More apps
+                  </button>
+                )}
+                <a
+                  href={`https://wa.me/?text=${encodeURIComponent(`You are invited to join ${group.name} on Splitwise: ${inviteLink.inviteUrl}`)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  WhatsApp
+                </a>
+                <a
+                  href={`https://t.me/share/url?url=${encodeURIComponent(inviteLink.inviteUrl)}&text=${encodeURIComponent(`You are invited to join ${group.name} on Splitwise.`)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Telegram
+                </a>
+                <a
+                  href={`mailto:?subject=${encodeURIComponent(`Join ${group.name} on Splitwise`)}&body=${encodeURIComponent(`You are invited to join ${group.name} on Splitwise: ${inviteLink.inviteUrl}`)}`}
+                >
+                  Email
+                </a>
+              </div>
+            )}
           </div>
         )}
       </div>

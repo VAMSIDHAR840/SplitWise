@@ -599,6 +599,28 @@ h2 {
   gap: 8px;
 }
 
+.invite-share-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.invite-share-options a {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 9px;
+  color: var(--button-secondary-text);
+  background: var(--button-secondary);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.invite-share-options a:hover {
+  background: var(--button-secondary-hover);
+}
+
 .expense-form {
   display: grid !important;
 }
