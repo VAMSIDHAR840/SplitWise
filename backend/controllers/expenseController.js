@@ -3,10 +3,22 @@ const Expense = require("../models/Expense");
 const User = require("../models/User");
 const Settlement = require("../models/Settlement");
 const { calculateBalances } = require("../utils/balances");
-const { sendSettlementNotification } = require("../utils/email");
+const emailService = require("../utils/email");
 const { getIO } = require("../socket/socket");
 
 const isMember = (group, id) => group.members.some((m) => m.toString() === id.toString());
+const getExpenseShareAmount = (expense, recipientId) => {
+  const participantIds = expense.splitAmong.map((participant) =>
+    String(participant?._id || participant)
+  );
+  const index = participantIds.indexOf(String(recipientId));
+  if (index < 0) return null;
+
+  const totalPaise = Math.round(Number(expense.amount) * 100);
+  const baseShare = Math.floor(totalPaise / participantIds.length);
+  const remainder = totalPaise - baseShare * participantIds.length;
+  return (baseShare + (index < remainder ? 1 : 0)) / 100;
+};
 
 // Computes current balances for a group and returns them with member details
 const buildBalances = async (group, session) => {
@@ -19,6 +31,74 @@ const buildBalances = async (group, session) => {
   const [expenses, settlements] = await Promise.all([expensesQuery, settlementsQuery]);
   return calculateBalances(group.members, expenses, settlements);
 };
+
+const notifyExpenseParticipants = async ({
+  group,
+  expense,
+  actorId,
+  action,
+  previousParticipantIds = [],
+}) => {
+  const actorIdString = String(actorId);
+  const participantIds = [...new Set(
+    [...previousParticipantIds, ...(expense.splitAmong || [])]
+      .map((participant) => String(participant?._id || participant))
+      .filter((id) => id && id !== actorIdString)
+  )];
+  if (!participantIds.length) return { attempted: 0, sent: 0, failed: 0 };
+
+  try {
+    const users = await User.find({ _id: { $in: participantIds } })
+      .select("name email")
+      .lean();
+    const usersById = new Map(users.map((user) => [String(user._id), user]));
+    const recipientsByEmail = new Map();
+    let invalidRecipients = 0;
+
+    for (const id of participantIds) {
+      const user = usersById.get(id);
+      if (!user || !emailService.isValidEmail(user.email)) {
+        invalidRecipients += 1;
+        continue;
+      }
+
+      const emailKey = user.email.trim().toLowerCase();
+      if (!recipientsByEmail.has(emailKey)) recipientsByEmail.set(emailKey, user);
+    }
+
+    const recipients = [...recipientsByEmail.values()];
+    const date = new Date(expense.updatedAt || expense.createdAt || Date.now())
+      .toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+    const results = await Promise.allSettled(
+      recipients.map((recipient) =>
+        emailService.sendExpenseNotification({
+          to: recipient.email,
+          groupName: group.name,
+          description: expense.description,
+          amount: expense.amount,
+          shareAmount: getExpenseShareAmount(expense, recipient._id),
+          paidBy: expense.paidBy?.name || "A group member",
+          includedMembers: expense.splitAmong.map((member) => member.name || "A group member"),
+          action,
+          date,
+        })
+      )
+    );
+    const sent = results.filter((result) => result.status === "fulfilled").length;
+    const deliveryFailures = results.filter((result) => result.status === "rejected");
+    const failed = invalidRecipients + deliveryFailures.length;
+
+    for (const result of deliveryFailures) {
+      console.error("Expense email notification failed:", result.reason?.message || "Unknown error");
+    }
+
+    return { attempted: recipients.length + invalidRecipients, sent, failed };
+  } catch (err) {
+    console.error("Expense saved, but notification recipients could not be loaded:", err.message);
+    return { attempted: participantIds.length, sent: 0, failed: participantIds.length };
+  }
+};
+exports.notifyExpenseParticipants = notifyExpenseParticipants;
 
 // POST /api/groups/:groupId/expenses
 // body: { description, amount, paidBy?, splitAmong? }  (defaults: me, everyone)
@@ -69,7 +149,14 @@ exports.addExpense = async (req, res) => {
       balances,
     });
 
-    res.status(201).json({ expense: populated, balances });
+    const emailNotifications = await notifyExpenseParticipants({
+      group: req.group,
+      expense: populated,
+      actorId: req.user._id,
+      action: "added",
+    });
+
+    res.status(201).json({ expense: populated, balances, emailNotifications });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -123,6 +210,7 @@ exports.updateExpense = async (req, res) => {
       return res.status(400).json({ message: "Payer and split users must all be group members" });
     }
 
+    const previousParticipantIds = expense.splitAmong.map((participant) => String(participant));
     expense.description = description.trim();
     expense.amount = amount;
     expense.paidBy = paidBy;
@@ -139,7 +227,14 @@ exports.updateExpense = async (req, res) => {
       expense: populated,
       balances,
     });
-    res.json({ expense: populated, balances });
+    const emailNotifications = await notifyExpenseParticipants({
+      group: req.group,
+      expense: populated,
+      actorId: req.user._id,
+      action: "updated",
+      previousParticipantIds,
+    });
+    res.json({ expense: populated, balances, emailNotifications });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -237,7 +332,7 @@ exports.addSettlement = async (req, res) => {
     const io = getIO();
     let emailNotification;
     try {
-      await sendSettlementNotification({
+      await emailService.sendSettlementNotification({
         to: payee.email,
         payerName: req.user.name,
         groupName: req.group.name,

@@ -15,6 +15,33 @@ const escapeHtml = (value) =>
   });
 
 const cleanHeaderValue = (value) => String(value).replace(/[\r\n]/g, " ");
+const isValidEmail = (value) =>
+  typeof value === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+
+const getFrontendUrl = () => {
+  const configuredUrl = process.env.FRONTEND_URL?.trim() || process.env.CLIENT_URL?.trim();
+  if (!configuredUrl) {
+    throw new EmailDeliveryError("Frontend URL is not configured. Set FRONTEND_URL.");
+  }
+
+  let url;
+  try {
+    url = new URL(configuredUrl);
+  } catch {
+    throw new EmailDeliveryError("FRONTEND_URL must be an absolute HTTP or HTTPS URL.");
+  }
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  ) {
+    throw new EmailDeliveryError("FRONTEND_URL must be an absolute HTTP or HTTPS base URL.");
+  }
+
+  return `${url.origin}${url.pathname}`.replace(/\/+$/, "");
+};
 
 const sendEmail = async ({ to, subject, text, html }) => {
   const missing = ["RESEND_API_KEY", "RESEND_FROM"].filter(
@@ -45,7 +72,7 @@ const sendEmail = async ({ to, subject, text, html }) => {
 };
 
 const sendGroupInvite = async ({ to, inviterName, groupName, requiresSignup = false }) => {
-  const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/+$/, "");
+  const clientUrl = getFrontendUrl();
   const safeInviterName = escapeHtml(inviterName);
   const safeGroupName = escapeHtml(groupName);
   const safeClientUrl = escapeHtml(clientUrl);
@@ -71,24 +98,78 @@ const sendSettlementNotification = async ({
   amount,
   historyCleared,
 }) => {
-  const clientUrl = (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/+$/, "");
+  const clientUrl = getFrontendUrl();
   const safePayerName = escapeHtml(payerName);
+  const safeReceiver = escapeHtml(to);
   const safeGroupName = escapeHtml(groupName);
   const safeClientUrl = escapeHtml(clientUrl);
+  const settlementDate = new Date().toLocaleString("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  const safeSettlementDate = escapeHtml(settlementDate);
   const historyNote = historyCleared
     ? "\n\nAll group balances are settled, and the group's expense and settlement history has been cleared."
     : "";
   const historyHtml = historyCleared
-    ? "<p>All group balances are settled, and the group's expense and settlement history has been cleared.</p>"
+    ? '<p style="margin:20px 0 0;padding:12px;border-radius:8px;background:#f5faf6;color:#275b45">All group balances are settled, and the group expense and settlement history has been cleared.</p>'
     : "";
   const formattedAmount = amount.toFixed(2);
 
   await sendEmail({
     to,
     subject: `Settlement recorded in ${groupName}`,
-    text: `${payerName} recorded a payment of ₹${formattedAmount} to you in "${groupName}".${historyNote}\n\nOpen Splitwise: ${clientUrl}`,
-    html: `<p>${safePayerName} recorded a payment of ₹${formattedAmount} to you in <strong>${safeGroupName}</strong>.</p>${historyHtml}<p><a href="${safeClientUrl}">Open Splitwise</a></p>`,
+    text: `A settlement was recorded in "${groupName}".\n\nPaid by: ${payerName}\nReceived by: ${to}\nSettlement amount: ₹${formattedAmount}\nDate and time: ${settlementDate}\nPayment note: No note was provided.${historyNote}\n\nOpen Splitwise: ${clientUrl}`,
+    html: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0"></head><body style="margin:0;padding:24px;background:#f3f7f3;font-family:Arial,sans-serif;color:#17352b"><div style="max-width:560px;margin:0 auto;padding:24px;background:#fff;border:1px solid #e3ebe5;border-radius:12px"><p style="margin:0 0 8px;color:#18845b;font-size:12px;font-weight:bold;letter-spacing:2px">SPLITWISE</p><h1 style="margin:0 0 20px;font-size:22px">Settlement recorded in ${safeGroupName}</h1><p style="margin:0 0 16px">A group payment has been recorded.</p><table role="presentation" style="width:100%;border-collapse:collapse"><tr><td style="padding:8px 0;border-bottom:1px solid #e3ebe5">Group</td><td style="padding:8px 0;border-bottom:1px solid #e3ebe5;text-align:right"><strong>${safeGroupName}</strong></td></tr><tr><td style="padding:8px 0;border-bottom:1px solid #e3ebe5">Paid by</td><td style="padding:8px 0;border-bottom:1px solid #e3ebe5;text-align:right">${safePayerName}</td></tr><tr><td style="padding:8px 0;border-bottom:1px solid #e3ebe5">Received by</td><td style="padding:8px 0;border-bottom:1px solid #e3ebe5;text-align:right">${safeReceiver}</td></tr><tr><td style="padding:8px 0;border-bottom:1px solid #e3ebe5">Settlement amount</td><td style="padding:8px 0;border-bottom:1px solid #e3ebe5;text-align:right"><strong>₹${formattedAmount}</strong></td></tr><tr><td style="padding:8px 0;border-bottom:1px solid #e3ebe5">Date and time</td><td style="padding:8px 0;border-bottom:1px solid #e3ebe5;text-align:right">${safeSettlementDate}</td></tr><tr><td style="padding:8px 0">Payment note</td><td style="padding:8px 0;text-align:right">No note was provided</td></tr></table>${historyHtml}<p style="margin:24px 0 0"><a href="${safeClientUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#167a57;color:#fff;text-decoration:none;font-weight:bold">Open Splitwise</a></p></div></body></html>`,
   });
 };
 
-module.exports = { EmailDeliveryError, sendGroupInvite, sendSettlementNotification };
+const sendExpenseNotification = async ({
+  to,
+  groupName,
+  description,
+  amount,
+  shareAmount,
+  paidBy,
+  includedMembers,
+  action,
+  date,
+}) => {
+  if (!isValidEmail(to)) {
+    throw new EmailDeliveryError("Expense notification recipient email is invalid.");
+  }
+
+  const isUpdate = action === "updated";
+  const clientUrl = getFrontendUrl();
+  const safeGroupName = escapeHtml(groupName);
+  const safeDescription = escapeHtml(description);
+  const safePaidBy = escapeHtml(paidBy);
+  const safeClientUrl = escapeHtml(clientUrl);
+  const safeDate = escapeHtml(date);
+  const safeMembers = includedMembers.map(escapeHtml);
+  const formattedAmount = `₹${Number(amount).toFixed(2)}`;
+  const formattedShare = shareAmount === null
+    ? "No longer included"
+    : `₹${Number(shareAmount).toFixed(2)}`;
+  const subject = isUpdate
+    ? `Expense Updated in ${groupName}`
+    : `New Expense Added to ${groupName}`;
+  const memberList = safeMembers.map((name) => `- ${name}`).join("\n");
+  const htmlMemberList = safeMembers.map((name) => `<li>${name}</li>`).join("");
+  const heading = isUpdate ? "Expense updated" : "New expense added";
+
+  await sendEmail({
+    to: to.trim(),
+    subject,
+    text: `${heading} in "${groupName}".\n\nExpense: ${description}\nTotal: ${formattedAmount}\nPaid by: ${paidBy}\nIncluded members:\n${memberList}\nIndividual share: ${formattedShare}\nDate and time: ${date}\n\nOpen Splitwise: ${clientUrl}`,
+    html: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0"></head><body style="margin:0;padding:24px;background:#f3f7f3;font-family:Arial,sans-serif;color:#17352b"><div style="max-width:560px;margin:0 auto;padding:24px;background:#fff;border:1px solid #e3ebe5;border-radius:12px"><p style="margin:0 0 8px;color:#18845b;font-size:12px;font-weight:bold;letter-spacing:2px">SPLITWISE</p><h1 style="margin:0 0 20px;font-size:22px">${heading} in ${safeGroupName}</h1><p style="margin:0 0 16px"><strong>${safeDescription}</strong></p><table role="presentation" style="width:100%;border-collapse:collapse"><tr><td style="padding:8px 0;border-bottom:1px solid #e3ebe5">Total amount</td><td style="padding:8px 0;border-bottom:1px solid #e3ebe5;text-align:right"><strong>${formattedAmount}</strong></td></tr><tr><td style="padding:8px 0;border-bottom:1px solid #e3ebe5">Paid by</td><td style="padding:8px 0;border-bottom:1px solid #e3ebe5;text-align:right">${safePaidBy}</td></tr><tr><td style="padding:8px 0;border-bottom:1px solid #e3ebe5">Your individual share</td><td style="padding:8px 0;border-bottom:1px solid #e3ebe5;text-align:right"><strong>${formattedShare}</strong></td></tr><tr><td style="padding:8px 0">Date and time</td><td style="padding:8px 0;text-align:right">${safeDate}</td></tr></table><h2 style="margin:20px 0 8px;font-size:16px">Included members</h2><ul style="margin:0;padding-left:20px">${htmlMemberList}</ul><p style="margin:24px 0 0"><a href="${safeClientUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#167a57;color:#fff;text-decoration:none;font-weight:bold">Open Splitwise</a></p></div></body></html>`,
+  });
+};
+
+module.exports = {
+  EmailDeliveryError,
+  isValidEmail,
+  sendGroupInvite,
+  sendSettlementNotification,
+  sendExpenseNotification,
+};
