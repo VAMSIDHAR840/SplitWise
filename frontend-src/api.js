@@ -14,6 +14,10 @@ api.interceptors.request.use((config) => {
 
 export const register = (data) => api.post("/auth/register", data).then((r) => r.data);
 export const login = (data) => api.post("/auth/login", data).then((r) => r.data);
+export const requestPasswordReset = (email) =>
+  api.post("/auth/forgot-password", { email }).then((r) => r.data);
+export const resetPassword = (token, password) =>
+  api.post("/auth/reset-password", { token, password }).then((r) => r.data);
 export const getCurrentUser = () => api.get("/auth/me").then((r) => r.data);
 
 export const createGroup = (name) => api.post("/groups", { name }).then((r) => r.data);

@@ -7,6 +7,8 @@ import {
   login,
   register,
   acceptGroupInviteLink,
+  requestPasswordReset,
+  resetPassword,
 } from "./api";
 import GroupPage from "./GroupPage";
 import InvitationsBell from "./InvitationsBell";
@@ -46,6 +48,10 @@ export default function App() {
     const match = window.location.pathname.match(/^\/join\/([A-Za-z0-9_-]+)\/?$/);
     return match?.[1] || "";
   });
+  const [resetToken, setResetToken] = useState(() => {
+    const match = window.location.pathname.match(/^\/reset-password\/([A-Za-z0-9]+)\/?$/);
+    return match?.[1] || "";
+  });
   const [inviteDetails, setInviteDetails] = useState(null);
   const [inviteError, setInviteError] = useState("");
   const [joiningInvite, setJoiningInvite] = useState(false);
@@ -56,9 +62,13 @@ export default function App() {
   const [settleUpOpen, setSettleUpOpen] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
   const [isRegistering, setIsRegistering] = useState(false);
+  const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordResetNotice, setPasswordResetNotice] = useState("");
+  const [passwordResetBusy, setPasswordResetBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [error, setError] = useState("");
@@ -84,7 +94,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!localStorage.getItem("token")) {
+    if (resetToken || !localStorage.getItem("token")) {
       setCheckingSession(false);
       return;
     }
@@ -192,6 +202,51 @@ export default function App() {
     }
   };
 
+  const handleForgotPassword = async (event) => {
+    event.preventDefault();
+    setError("");
+    setPasswordResetNotice("");
+    setPasswordResetBusy(true);
+
+    try {
+      const result = await requestPasswordReset(email);
+      setPasswordResetNotice(result.message);
+    } catch (err) {
+      setError(err.response?.data?.message || "Could not request a password reset");
+    } finally {
+      setPasswordResetBusy(false);
+    }
+  };
+
+  const handleResetPassword = async (event) => {
+    event.preventDefault();
+    setError("");
+    setPasswordResetNotice("");
+    if (password !== confirmPassword) {
+      setError("Passwords do not match");
+      return;
+    }
+
+    setPasswordResetBusy(true);
+    try {
+      const result = await resetPassword(resetToken, password);
+      localStorage.removeItem("token");
+      disconnectSocket();
+      setUser(null);
+      setResetToken("");
+      setPassword("");
+      setConfirmPassword("");
+      setIsRegistering(false);
+      setIsForgotPassword(false);
+      setPasswordResetNotice(result.message);
+      window.history.replaceState({}, "", "/");
+    } catch (err) {
+      setError(err.response?.data?.message || "Could not reset password");
+    } finally {
+      setPasswordResetBusy(false);
+    }
+  };
+
   const handleCreateGroup = async (event) => {
     event.preventDefault();
     setError("");
@@ -218,6 +273,64 @@ export default function App() {
     setShowPassword(false);
   };
 
+  if (resetToken) {
+    return (
+      <main className="auth-shell">
+        <ThemeToggle
+          theme={theme}
+          className="auth-theme-toggle"
+          onToggle={() => setTheme((current) => current === "light" ? "dark" : "light")}
+        />
+        <section className="card auth-card">
+          <p className="eyebrow">SPLITWISE</p>
+          <h1>Choose a new password</h1>
+          <p className="muted">Your reset link can only be used once.</p>
+          <form className="stack" onSubmit={handleResetPassword}>
+            <label>
+              New password
+              <input
+                type="password"
+                minLength={6}
+                autoComplete="new-password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                required
+              />
+            </label>
+            <label>
+              Confirm new password
+              <input
+                type="password"
+                minLength={6}
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+                required
+              />
+            </label>
+            {error && <p className="error" role="alert">{error}</p>}
+            <button type="submit" disabled={passwordResetBusy}>
+              {passwordResetBusy ? "Saving…" : "Reset password"}
+            </button>
+          </form>
+          <button
+            className="text-button"
+            type="button"
+            onClick={() => {
+              setResetToken("");
+              setPassword("");
+              setConfirmPassword("");
+              setError("");
+              window.history.replaceState({}, "", "/");
+            }}
+          >
+            Back to sign in
+          </button>
+        </section>
+      </main>
+    );
+  }
+
   if (checkingSession) {
     return <main className="shell"><p className="muted">Checking your session…</p></main>;
   }
@@ -232,8 +345,15 @@ export default function App() {
         />
         <section className="card auth-card">
           <p className="eyebrow">SPLITWISE</p>
-          <h1>Share expenses, simply.</h1>
-          <p className="muted">Sign in to manage your groups and settle up.</p>
+          <h1>{isForgotPassword ? "Reset your password" : "Share expenses, simply."}</h1>
+          <p className="muted">
+            {isForgotPassword
+              ? "Enter the email address linked to your account."
+              : "Sign in to manage your groups and settle up."}
+          </p>
+          {passwordResetNotice && (
+            <p className="invite-note" role="status">{passwordResetNotice}</p>
+          )}
           {inviteToken && (
             <p className={inviteError ? "error" : "invite-note"} role={inviteError ? "alert" : "status"}>
               {inviteError ||
@@ -242,65 +362,113 @@ export default function App() {
                   : "Checking your group invitation…")}
             </p>
           )}
-          <form className="stack" onSubmit={handleAuth}>
-            {isRegistering && (
-              <label>
-                Name
-                <input value={name} onChange={(event) => setName(event.target.value)} required />
-              </label>
-            )}
-            <label>
-              Email
-              <input
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                required
-              />
-            </label>
-            <div className="password-field-group">
-              <label htmlFor="auth-password">Password</label>
-              <div className="password-field">
-                <input
-                  id="auth-password"
-                  type={showPassword ? "text" : "password"}
-                  minLength={6}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  required
-                />
-                <button
-                  className="password-toggle"
-                  type="button"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
-                  aria-pressed={showPassword}
-                  onClick={() => setShowPassword((visible) => !visible)}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
-                    <circle cx="12" cy="12" r="3" />
-                    {showPassword && <path d="m3 3 18 18" />}
-                  </svg>
+          {isForgotPassword ? (
+            <>
+              <form className="stack" onSubmit={handleForgotPassword}>
+                <label>
+                  Email
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    required
+                  />
+                </label>
+                {error && <p className="error" role="alert">{error}</p>}
+                <button type="submit" disabled={passwordResetBusy}>
+                  {passwordResetBusy ? "Sending…" : "Send reset link"}
                 </button>
-              </div>
-            </div>
-            {error && <p className="error" role="alert">{error}</p>}
-            <button type="submit">{isRegistering ? "Create account" : "Sign in"}</button>
-          </form>
-          <button
-            className="text-button"
-            type="button"
-            onClick={() => {
-              setIsRegistering((value) => !value);
-              setName("");
-              setEmail("");
-              setPassword("");
-              setShowPassword(false);
-              setError("");
-            }}
-          >
-            {isRegistering ? "Already have an account? Sign in" : "New here? Create an account"}
-          </button>
+              </form>
+              <button
+                className="text-button"
+                type="button"
+                onClick={() => {
+                  setIsForgotPassword(false);
+                  setPasswordResetNotice("");
+                  setError("");
+                }}
+              >
+                Back to sign in
+              </button>
+            </>
+          ) : (
+            <>
+              <form className="stack" onSubmit={handleAuth}>
+                {isRegistering && (
+                  <label>
+                    Name
+                    <input value={name} onChange={(event) => setName(event.target.value)} required />
+                  </label>
+                )}
+                <label>
+                  Email
+                  <input
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    required
+                  />
+                </label>
+                <div className="password-field-group">
+                  <label htmlFor="auth-password">Password</label>
+                  <div className="password-field">
+                    <input
+                      id="auth-password"
+                      type={showPassword ? "text" : "password"}
+                      minLength={6}
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      required
+                    />
+                    <button
+                      className="password-toggle"
+                      type="button"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
+                      aria-pressed={showPassword}
+                      onClick={() => setShowPassword((visible) => !visible)}
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+                        <circle cx="12" cy="12" r="3" />
+                        {showPassword && <path d="m3 3 18 18" />}
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+                {error && <p className="error" role="alert">{error}</p>}
+                <button type="submit">{isRegistering ? "Create account" : "Sign in"}</button>
+              </form>
+              {!isRegistering && (
+                <button
+                  className="text-button"
+                  type="button"
+                  onClick={() => {
+                    setIsForgotPassword(true);
+                    setPasswordResetNotice("");
+                    setError("");
+                  }}
+                >
+                  Forgot password?
+                </button>
+              )}
+              <button
+                className="text-button"
+                type="button"
+                onClick={() => {
+                  setIsRegistering((value) => !value);
+                  setName("");
+                  setEmail("");
+                  setPassword("");
+                  setShowPassword(false);
+                  setPasswordResetNotice("");
+                  setError("");
+                }}
+              >
+                {isRegistering ? "Already have an account? Sign in" : "New here? Create an account"}
+              </button>
+            </>
+          )}
         </section>
       </main>
     );
