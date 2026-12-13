@@ -91,6 +91,18 @@ const sendGroupInvite = async ({ to, inviterName, groupName, requiresSignup = fa
   });
 };
 
+const sendPasswordResetEmail = async ({ to, token }) => {
+  const resetUrl = `${getFrontendUrl()}/reset-password/${encodeURIComponent(token)}`;
+  const safeResetUrl = escapeHtml(resetUrl);
+
+  await sendEmail({
+    to,
+    subject: "Reset your Splitwise password",
+    text: `We received a request to reset the password for your Splitwise account.\n\nReset your password using this link: ${resetUrl}\n\nThis link expires in 1 hour and can only be used once. If you did not request a reset, you can ignore this email.`,
+    html: `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1.0"></head><body style="margin:0;padding:24px;background:#f3f7f3;font-family:Arial,sans-serif;color:#17352b"><div style="max-width:560px;margin:0 auto;padding:24px;background:#fff;border:1px solid #e3ebe5;border-radius:12px"><p style="margin:0 0 8px;color:#18845b;font-size:12px;font-weight:bold;letter-spacing:2px">SPLITWISE</p><h1 style="margin:0 0 20px;font-size:22px">Reset your password</h1><p>We received a request to reset your Splitwise password.</p><p style="margin:24px 0"><a href="${safeResetUrl}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#167a57;color:#fff;text-decoration:none;font-weight:bold">Choose a new password</a></p><p>This link expires in 1 hour and can only be used once. If you did not request a reset, you can ignore this email.</p></div></body></html>`,
+  });
+};
+
 const sendSettlementNotification = async ({
   to,
   payerName,
@@ -170,6 +182,7 @@ module.exports = {
   EmailDeliveryError,
   isValidEmail,
   sendGroupInvite,
+  sendPasswordResetEmail,
   sendSettlementNotification,
   sendExpenseNotification,
 };
